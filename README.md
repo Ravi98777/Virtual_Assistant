@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 ## Run locally on Windows
 
 Use Node.js 22.12+ (or a newer supported release) and npm. Extract the ZIP and open PowerShell in the extracted `ai_agent` folder.
@@ -459,3 +460,6 @@ ISC License
 - Full Stack MERN Developer
 - B.Tech CSE Student
 - NIT Sikkim
+=======
+# Virtual_Assistant
+>>>>>>> origin/main
