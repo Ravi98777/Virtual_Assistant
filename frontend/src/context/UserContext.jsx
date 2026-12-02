@@ -4,7 +4,7 @@ import axios from "axios";
 export const userDataContext = createContext();
 
 const UserContext = ({ children }) => {
-  const serverUrl =  "https://virtual-assistant-backend-myx0.onrender.com"
+  const serverUrl =  import.meta.env.VITE_SERVER_URL || "http://localhost:5000";
   const [userData, setUserData] = useState(null);
   const [frontendImage, setFrontendImage] = useState(null);
   const [backendImage, setBackendImage] = useState(null);
@@ -34,7 +34,7 @@ const UserContext = ({ children }) => {
         },
         {
           withCredentials: true,
-          timeout: 22000,
+          timeout: 28000,
         },
       );
 

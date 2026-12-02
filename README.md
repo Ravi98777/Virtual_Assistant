@@ -1,3 +1,32 @@
+## Run locally on Windows
+
+Use Node.js 22.12+ (or a newer supported release) and npm. Extract the ZIP and open PowerShell in the extracted `ai_agent` folder.
+
+```powershell
+Copy-Item backend/.env.example backend/.env
+notepad backend/.env
+```
+
+Set `MONGODB_URL`, `JWT_SECRET`, and `GEMINI_API_KEY`. Cloudinary settings are required only for custom image uploads. The frontend defaults to `http://localhost:5000`. For another backend address, set `VITE_SERVER_URL` in `frontend/.env.local` and restart Vite.
+
+Backend terminal:
+
+```powershell
+cd backend
+npm ci
+npm run dev
+```
+
+In a second terminal opened in the extracted `ai_agent` folder:
+
+```powershell
+cd frontend
+npm ci
+npm run dev -- --host localhost --port 5173 --strictPort
+```
+
+Open http://localhost:5173 and sign in or create an account. Type a question, or allow microphone access in Chrome or Edge and say your assistant's configured name followed by the question. Try `open YouTube` or `open example.com`. If the browser blocks automatic tabs, use the link under the answer. YouTube play requests open search results.
+
 # 🤖 Gemini Virtual Assistant
 
 > **A Modern Full Stack AI Voice Assistant built with the MERN Stack, Gemini API, Web Speech API, MongoDB, and Cloudinary**
@@ -355,7 +384,7 @@ MONGODB_URL=
 JWT_SECRET=
 NODE_ENV=development
 
-GEMINI_URL=
+GEMINI_MODEL=gemini-3.5-flash-lite
 GEMINI_API_KEY=
 
 CLOUDINARY_CLOUD_NAME=

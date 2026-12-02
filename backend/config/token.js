@@ -13,3 +13,6 @@ const genToken = (userId) => {
 };
 
 export default genToken;
+
+
+

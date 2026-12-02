@@ -1,103 +1,43 @@
 import axios from "axios";
 
-const fallbackResponse = (command, language, response) =>
-  JSON.stringify({
-    type: "general",
-    userInput: command,
-    response,
-  });
+export default async function geminiResponse(command, assistantName, userName, language) {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+  const result = (response) => ({ type: "general", userInput: command, response });
+  const say = (english, hindi) => result(language === "hi-IN" ? hindi : english);
 
-const geminiResponse = async (
-  command,
-  assistantName,
-  userName,
-  language = "en-US",
-) => {
-  const answerLanguage =
-    language === "hi-IN" ? "Hindi using Devanagari script" : "English";
+  if (!key || key === "YOUR_GEMINI_API_KEY") {
+    return say("Set GEMINI_API_KEY in backend/.env and restart the backend.",
+      "backend/.env में GEMINI_API_KEY सेट करें और सर्वर फिर शुरू करें।");
+  }
 
   try {
-    const prompt = `
-You are ${assistantName}, a voice assistant created by ${userName}.
-Reply only with one compact valid JSON object. No markdown. No extra text.
-
-JSON shape:
-{"type":"general","userInput":"${command}","response":"short spoken answer"}
-
-Allowed type values:
-general, google_search, youtube_search, youtube_play, get_time, get_date,
-get_day, get_month, calculator_open, instagram_open, facebook_open,
-weather_show, youtube_open, google_open, gmail_open, maps_open,
-whatsapp_open, spotify_open
-
-Rules:
-- Speak in ${answerLanguage}.
-- Keep response under 35 words.
-- If the user asks who created you, say ${userName}.
-- For search/play/open intents, set userInput to the search text or app name only.
-- For ordinary questions, use type "general" and answer directly.
-
-User command: ${command}
-`;
-
-    const result = await axios.post(
-      process.env.GEMINI_URL,
+    const { data } = await axios.post(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
-        contents: [
-          {
-            parts: [
-              {
-                text: prompt,
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.2,
-          maxOutputTokens: 180,
-        },
+        systemInstruction: { parts: [{ text:
+          `You are ${assistantName || "Assistant"}, configured by ${userName}. Reply in ${language === "hi-IN" ? "Hindi in Devanagari" : "English"} in plain text suitable for speaking. Keep simple answers brief.`,
+        }] },
+        contents: [{ role: "user", parts: [{ text: command }] }],
+        generationConfig: { maxOutputTokens: 2048 },
       },
-      {
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": process.env.GEMINI_API_KEY,
-        },
-        timeout: 15000,
-      },
+      { headers: { "x-goog-api-key": key }, timeout: 22000 },
     );
-
-    return result.data.candidates[0].content.parts[0].text;
+    const candidate = data.candidates?.[0];
+    const answer = candidate?.content?.parts
+      ?.filter((part) => !part.thought && typeof part.text === "string")
+      .map((part) => part.text).join("").trim();
+    if (answer) return result(answer);
+    return say("Gemini returned no answer. Try rephrasing your question.",
+      "Gemini से जवाब नहीं मिला। सवाल दूसरे शब्दों में पूछें।");
   } catch (error) {
-    if (error.response?.status === 429) {
-      return fallbackResponse(
-        command,
-        language,
-        language === "hi-IN"
-          ? "अभी बहुत ज्यादा अनुरोध आ रहे हैं। कृपया थोड़ी देर बाद फिर कोशिश करें।"
-          : "I am receiving too many requests right now. Please try again in a minute.",
-      );
-    }
-
-    if (error.code === "ECONNABORTED") {
-      return fallbackResponse(
-        command,
-        language,
-        language === "hi-IN"
-          ? "जवाब आने में ज्यादा समय लग रहा है। कृपया फिर कोशिश करें।"
-          : "The response is taking too long. Please try again.",
-      );
-    }
-
-    console.error(error.response?.data || error.message);
-
-    return fallbackResponse(
-      command,
-      language,
-      language === "hi-IN"
-        ? "Gemini से संपर्क करते समय समस्या हुई।"
-        : "Something went wrong while contacting Gemini.",
-    );
+    const status = error.response?.status;
+    const reason = error.response?.data?.error?.details?.find((detail) => detail.reason)?.reason;
+    console.error("[Gemini]", status || error.code || "request failed", reason || "");
+    if (status === 429) return say("Gemini quota was reached. Check usage in Google AI Studio or try again later.", "Gemini की उपयोग सीमा पूरी हो गई है। बाद में कोशिश करें।");
+    if (status === 401 || status === 403 || reason === "API_KEY_INVALID") return say("Gemini rejected the API key or its permissions. Check GEMINI_API_KEY in backend/.env.", "Gemini API कुंजी या उसकी अनुमति जांचें।");
+    if (status === 404) return say("The configured Gemini model is unavailable. Check GEMINI_MODEL in backend/.env.", "GEMINI_MODEL में चुना गया मॉडल उपलब्ध नहीं है।");
+    if (error.code === "ECONNABORTED") return say("Gemini took too long to reply. Please try again.", "Gemini का जवाब आने में देर हुई। फिर कोशिश करें।");
+    return say("Gemini could not complete the request. Check the backend console for the status.", "Gemini अनुरोध पूरा नहीं कर सका। सर्वर कंसोल देखें।");
   }
-};
-
-export default geminiResponse;
+}

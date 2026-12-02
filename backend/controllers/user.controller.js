@@ -187,7 +187,7 @@ export const askToAssistant = async (req, res) => {
 
     if (localResult) {
       console.log("[Assistant] Fast local intent:", localResult.type);
-      return sendAssistantResult({
+      return await sendAssistantResult({
         res,
         user,
         command,
@@ -197,48 +197,8 @@ export const askToAssistant = async (req, res) => {
       });
     }
 
-    const rawGeminiResult = await geminiResponse(
-      command,
-      user.assistantName,
-      user.name,
-      language,
-    );
-    console.log("[Assistant] Gemini raw response:", rawGeminiResult);
-
-    const jsonMatch = rawGeminiResult.match(/{[\s\S]*}/);
-
-    if (!jsonMatch) {
-      return sendAssistantResult({
-        res,
-        user,
-        command,
-        heardText,
-        language,
-        result: {
-          type: "general",
-          userInput: command,
-          response:
-            language === "hi-IN"
-              ? "माफ कीजिए, मैं इसे समझ नहीं पाया।"
-              : "Sorry, I could not understand that.",
-        },
-      });
-    }
-
-    const gemResult = JSON.parse(jsonMatch[0]);
-
-    return sendAssistantResult({
-      res,
-      user,
-      command,
-      heardText,
-      language,
-      result: {
-        type: normalizeType(gemResult.type),
-        userInput: gemResult.userInput || command,
-        response: gemResult.response,
-      },
-    });
+    const result = await geminiResponse(command, user.assistantName, user.name, language);
+    return await sendAssistantResult({ res, user, command, heardText, language, result });
   } catch (error) {
     console.error("Ask assistant error:", error);
     return res.status(500).json({ response: "Ask assistant error." });

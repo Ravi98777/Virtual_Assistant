@@ -30,8 +30,6 @@ import { userDataContext } from "../context/UserContext.jsx";
 const DUPLICATE_COMMAND_WINDOW_MS = 4000;
 const COMMAND_MODE_TIMEOUT_MS = 10000;
 const RECOGNITION_RESTART_DELAY_MS = 500;
-const RECOGNITION_ABORT_BACKOFF_MS = 2500;
-const MAX_FAST_ABORT_RESTARTS = 3;
 
 const languageOptions = [
   { code: "en-US", label: "English", shortLabel: "EN" },
@@ -79,77 +77,84 @@ const normalizeHistory = (history = []) =>
     .slice(0, 50);
 
 const openInNewTab = (url, addActivity) => {
-  const opened = window.open(url, "_blank", "noopener,noreferrer");
+  const opened = window.open("about:blank", "_blank");
 
   if (opened) {
-    addActivity?.(`Opened: ${url}`);
+    opened.opener = null;
+    opened.location.replace(url);
     return;
   }
 
-  addActivity?.("Popup was blocked, opening in this tab.");
-  window.location.assign(url);
+  addActivity?.("Popup blocked. Use the link below the response.");
 };
 
-const performAssistantAction = (data, addActivity) => {
+const performAssistantAction = (data, addActivity, setActionUrl) => {
+  const open = (url) => {
+    const target = new URL(url);
+    if (!["http:", "https:"].includes(target.protocol)) return;
+    setActionUrl(target.href);
+    openInNewTab(target.href, addActivity);
+  };
   if (!data) return;
 
   const { type, userInput = "" } = data;
   const encodedInput = encodeURIComponent(userInput || "");
 
   switch (type) {
+    case "website_open":
+      open(userInput);
+      break;
+
     case "google_search":
-      openInNewTab(`https://www.google.com/search?q=${encodedInput}`, addActivity);
+      open(`https://www.google.com/search?q=${encodedInput}`);
       break;
 
     case "youtube_search":
     case "youtube_play":
-      openInNewTab(
+      open(
         `https://www.youtube.com/results?search_query=${encodedInput}`,
-        addActivity,
       );
       break;
 
     case "youtube_open":
-      openInNewTab("https://www.youtube.com", addActivity);
+      open("https://www.youtube.com");
       break;
 
     case "google_open":
-      openInNewTab("https://www.google.com", addActivity);
+      open("https://www.google.com");
       break;
 
     case "gmail_open":
-      openInNewTab("https://mail.google.com", addActivity);
+      open("https://mail.google.com");
       break;
 
     case "maps_open":
-      openInNewTab("https://www.google.com/maps", addActivity);
+      open("https://www.google.com/maps");
       break;
 
     case "whatsapp_open":
-      openInNewTab("https://web.whatsapp.com", addActivity);
+      open("https://web.whatsapp.com");
       break;
 
     case "spotify_open":
-      openInNewTab("https://open.spotify.com", addActivity);
+      open("https://open.spotify.com");
       break;
 
     case "calculator_open":
-      addActivity?.("Requesting OS calculator.");
-      window.location.href = "calculator://";
+      open("https://www.google.com/search?q=calculator");
       break;
 
     case "instagram_open":
-      openInNewTab("https://www.instagram.com", addActivity);
+      open("https://www.instagram.com");
       break;
 
     case "facebook_open":
-      openInNewTab("https://www.facebook.com", addActivity);
+      open("https://www.facebook.com");
       break;
 
     case "weather_show":
-      openInNewTab(
+      open(
         `https://www.google.com/search?q=${encodeURIComponent(`${userInput} weather`)}`,
-        addActivity,
       );
       break;
 
@@ -165,11 +170,6 @@ const performAssistantAction = (data, addActivity) => {
       addActivity?.(`Unknown action type: ${type}`);
   }
 };
-
-const looksLikeDirectCommand = (transcript) =>
-  /\b(open|play|search|find|weather|time|date|day|month|youtube|google|calculator|instagram|facebook|gmail|maps|whatsapp|spotify)\b/i.test(
-    transcript,
-  ) || /(खोलो|चलाओ|बजाओ|खोजो|सर्च|मौसम|समय|तारीख|दिन|महीना|यूट्यूब|गूगल|कैलकुलेटर|इंस्टाग्राम|फेसबुक|जीमेल|मैप|वाट्सऐप)/.test(transcript);
 
 const pickVoice = (language, tone) => {
   if (!("speechSynthesis" in window)) return null;
@@ -201,6 +201,13 @@ const Home = () => {
   const [assistantStatus, setAssistantStatus] = useState("starting");
   const [heardText, setHeardText] = useState("");
   const [userText, setUserText] = useState("");
+  const [draft, setDraft] = useState("");
+  const [muted, setMuted] = useState(false);
+  const mutedRef = useRef(false);
+  const submitRef = useRef(null);
+  const resumeAfterSpeechRef = useRef(null);
+  const speechGuardRef = useRef(0);
+  const [actionUrl, setActionUrl] = useState("");
   const [aiText, setAiText] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [recentHistory, setRecentHistory] = useState([]);
@@ -243,9 +250,6 @@ const Home = () => {
   const getGeminiResponseRef = useRef(getGeminiResponse);
   const activeLanguageRef = useRef(activeLanguage);
   const assistantVoiceToneRef = useRef(assistantVoiceTone);
-  const lastRecognitionErrorRef = useRef("");
-  const recognitionStartedAtRef = useRef(0);
-  const fastAbortRestartCountRef = useRef(0);
 
   assistantNameRef.current = assistantName;
   getGeminiResponseRef.current = getGeminiResponse;
@@ -269,7 +273,7 @@ const Home = () => {
 
   const speak = useCallback((text) => {
     const message = String(text || "").trim();
-    if (!message || !("speechSynthesis" in window)) return;
+    if (mutedRef.current || !message || !("speechSynthesis" in window)) return;
 
     const speechId = speechIdRef.current + 1;
     speechIdRef.current = speechId;
@@ -284,6 +288,8 @@ const Home = () => {
     const markSpeechFinished = () => {
       if (speechIdRef.current === speechId) {
         speakingRef.current = false;
+        speechGuardRef.current = Date.now() + 650;
+        resumeAfterSpeechRef.current?.();
         addActivity("Finished speaking.");
       }
     };
@@ -292,6 +298,9 @@ const Home = () => {
     utterance.onend = markSpeechFinished;
     utterance.onerror = markSpeechFinished;
     speakingRef.current = true;
+    setAssistantStatus("speaking");
+    window.clearTimeout(recognitionRestartRef.current);
+    recognitionRef.current?.abort();
     window.speechSynthesis.speak(utterance);
   }, [addActivity]);
 
@@ -367,16 +376,34 @@ const Home = () => {
     const SpeechRecognition =
       window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    if (!SpeechRecognition) {
-      setAssistantStatus("unsupported");
-      addActivity("Speech recognition is not supported by this browser.");
-      return undefined;
-    }
-
     let active = true;
     let restartAllowed = true;
-    const recognition = new SpeechRecognition();
-    recognitionRef.current = recognition;
+    modeRef.current = "wake";
+    let running = false;
+    const recognition = SpeechRecognition ? new SpeechRecognition() : {};
+    recognitionRef.current = SpeechRecognition ? recognition : null;
+    const scheduleRestart = () => {
+      window.clearTimeout(recognitionRestartRef.current);
+      if (!active) return;
+      if (!SpeechRecognition || !shouldListenRef.current || !restartAllowed) {
+        setAssistantStatus(SpeechRecognition ? "sleeping" : "unsupported");
+        return;
+      }
+      setAssistantStatus("restarting");
+      recognitionRestartRef.current = window.setTimeout(() => {
+        if (!active || !restartAllowed || !shouldListenRef.current ||
+            speakingRef.current || running) return;
+        try {
+          recognition.start();
+          running = true;
+        } catch (error) {
+          shouldListenRef.current = false;
+          setAssistantStatus("sleeping");
+          addActivity("Could not start the microphone. Press Start to retry.");
+        }
+      }, Math.max(RECOGNITION_RESTART_DELAY_MS, speechGuardRef.current - Date.now()));
+    };
+    resumeAfterSpeechRef.current = scheduleRestart;
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.lang = activeLanguage;
@@ -405,7 +432,7 @@ const Home = () => {
     };
 
     const processCommand = async (rawCommand, rawHeard = rawCommand) => {
-      const command = normalizeSpeech(rawCommand);
+      const command = rawCommand.trim();
       if (processingRef.current || command.length < 2) return;
 
       const now = Date.now();
@@ -430,6 +457,7 @@ const Home = () => {
       setAssistantStatus("sending");
       setUserText(rawHeard);
       setAiText("");
+      setActionUrl("");
       lastCommandRef.current = { text: command, time: now };
       clearCommandTimeout();
       addActivity(`Sending command: ${command}`);
@@ -441,7 +469,7 @@ const Home = () => {
         });
         addActivity(`Response type: ${data?.type || "general"}`);
 
-        if (!shouldListenRef.current) return;
+        if (!active) return;
 
         setAiText(data?.response || "");
 
@@ -453,13 +481,14 @@ const Home = () => {
           );
         }
 
-        performAssistantAction(data, addActivity);
+        performAssistantAction(data, addActivity, setActionUrl);
 
         if (data?.response) speak(data.response);
       } catch (error) {
         console.error("Assistant request failed:", error);
         addActivity("Assistant request failed.");
-        if (shouldListenRef.current) {
+        if (active) {
+          setAiText("The assistant request failed. Please try again.");
           speak(
             activeLanguageRef.current === "hi-IN"
               ? "माफ कीजिए, कुछ गलत हो गया।"
@@ -469,13 +498,14 @@ const Home = () => {
       } finally {
         processingRef.current = false;
         returnToWakeMode();
-        if (active) {
-          setAssistantStatus(
-            shouldListenRef.current ? "listening" : "sleeping",
-          );
+        if (active && !speakingRef.current) {
+          if (running) setAssistantStatus("listening");
+          else scheduleRestart();
         }
       }
     };
+
+    submitRef.current = processCommand;
 
     const stopListening = () => {
       shouldListenRef.current = false;
@@ -486,7 +516,7 @@ const Home = () => {
       addActivity("Listening stopped.");
 
       try {
-        recognition.abort();
+        recognition.abort?.();
       } catch (error) {
         console.debug("Speech recognition was already stopped:", error);
       }
@@ -499,30 +529,27 @@ const Home = () => {
     };
 
     startListeningRef.current = () => {
-      if (!active || shouldListenRef.current) return;
-
+      if (!active || !SpeechRecognition) return;
+      if (shouldListenRef.current) {
+        stopListening();
+        return;
+      }
       shouldListenRef.current = true;
       restartAllowed = true;
-      modeRef.current = "wake";
-
-      try {
-        recognition.start();
-      } catch (error) {
-        console.warn("Could not resume speech recognition:", error);
-      }
+      returnToWakeMode();
+      scheduleRestart();
     };
 
     recognition.onstart = () => {
       if (!active) return;
-      recognitionStartedAtRef.current = Date.now();
-      lastRecognitionErrorRef.current = "";
       setIsListening(true);
       setAssistantStatus("listening");
       addActivity(`Listening in ${activeLanguageRef.current}.`);
     };
 
     recognition.onresult = (event) => {
-      if (!active) return;
+      if (!active || !shouldListenRef.current || processingRef.current ||
+          speakingRef.current || Date.now() < speechGuardRef.current) return;
 
       let interimTranscript = "";
       let finalTranscript = "";
@@ -547,18 +574,16 @@ const Home = () => {
 
       if (!finalTranscript) return;
 
-      fastAbortRestartCountRef.current = 0;
-      lastRecognitionErrorRef.current = "";
       setHeardText(finalTranscript);
       setUserText(finalTranscript);
 
       const transcript = normalizeSpeech(finalTranscript);
       const wakeWord = normalizeSpeech(assistantNameRef.current);
       const sleepPhrases = ["sleep", "go to sleep", "stop listening", "सो जाओ", "बंद हो जाओ", "रुक जाओ"];
-      const askedToSleep =
-        wakeWord &&
-        transcript.includes(wakeWord) &&
-        sleepPhrases.some((phrase) => transcript.includes(normalizeSpeech(phrase)));
+      const askedToSleep = sleepPhrases.some((phrase) =>
+        transcript.trim() === `${wakeWord} ${phrase}` ||
+        (modeRef.current === "command" && transcript.trim() === phrase),
+      );
 
       addActivity(`Heard: ${finalTranscript}`);
       addActivity(`Mode: ${modeRef.current}`);
@@ -579,119 +604,52 @@ const Home = () => {
       }
 
       if (wakeWord) {
-        const wakeWordIndex = transcript.indexOf(wakeWord);
+        const escapedName = assistantNameRef.current.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const wakeMatch = new RegExp(`(?:^|[^\\p{L}\\p{M}\\p{N}])(${escapedName})(?=$|[^\\p{L}\\p{M}\\p{N}])`, "iu").exec(finalTranscript);
 
-        if (wakeWordIndex !== -1) {
+        if (wakeMatch) {
           const commandAfterWakeWord = finalTranscript
-            .slice(wakeWordIndex + assistantNameRef.current.length)
+            .slice(wakeMatch.index + wakeMatch[0].length)
+            .replace(/^[,.:!? -]+/, "")
             .trim();
 
           if (normalizeSpeech(commandAfterWakeWord).length >= 2) {
             void processCommand(commandAfterWakeWord, finalTranscript);
           } else {
             beginCommandMode();
-            speak(activeLanguageRef.current === "hi-IN" ? "जी" : "Yes");
           }
 
           return;
         }
       }
 
-      if (looksLikeDirectCommand(transcript)) {
-        void processCommand(finalTranscript, finalTranscript);
-        return;
-      }
-
-      if (transcript.length >= 2) {
-        void processCommand(finalTranscript, finalTranscript);
-      }
     };
 
     recognition.onerror = (event) => {
-      if (!active) return;
-
-      lastRecognitionErrorRef.current = event.error;
-
-      if (event.error === "aborted") {
+      if (!active || event.error === "aborted") return;
+      addActivity(`Speech recognition error: ${event.error}`);
+      if (["not-allowed", "service-not-allowed", "audio-capture", "network"].includes(event.error)) {
         restartAllowed = false;
         shouldListenRef.current = false;
-        setIsListening(false);
-        setAssistantStatus("sleeping");
-        addActivity("Microphone was aborted by the browser. Auto-restart stopped. Press Start to try again.");
-        return;
-      }
-
-      console.warn("Speech recognition error:", event.error);
-      addActivity(`Speech recognition error: ${event.error}`);
-
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        restartAllowed = false;
-        setAssistantStatus("permission-denied");
+        setAssistantStatus(event.error.includes("allowed") ? "permission-denied" : "sleeping");
       }
     };
 
     recognition.onend = () => {
+      running = false;
       if (!active) return;
-
       setIsListening(false);
-      addActivity("Speech recognition ended.");
-      if (!restartAllowed || !shouldListenRef.current) return;
-
-      const endedAfterMs = Date.now() - recognitionStartedAtRef.current;
-      const endedFromAbort = lastRecognitionErrorRef.current === "aborted";
-
-      if (endedFromAbort) {
-        restartAllowed = false;
-        shouldListenRef.current = false;
-        setAssistantStatus("sleeping");
-        addActivity("Recognition ended after abort. Waiting for manual Start.");
-        return;
-      }
-
-      if (endedFromAbort && endedAfterMs < 1500) {
-        fastAbortRestartCountRef.current += 1;
-      } else if (!endedFromAbort) {
-        fastAbortRestartCountRef.current = 0;
-      }
-
-      if (fastAbortRestartCountRef.current > MAX_FAST_ABORT_RESTARTS) {
-        restartAllowed = false;
-        shouldListenRef.current = false;
-        setAssistantStatus("sleeping");
-        addActivity(
-          "Browser keeps aborting the microphone. Check mic permission/focus, then press Start.",
-        );
-        return;
-      }
-
-      setAssistantStatus("restarting");
-      const restartDelay = endedFromAbort
-        ? RECOGNITION_ABORT_BACKOFF_MS * fastAbortRestartCountRef.current
-        : RECOGNITION_RESTART_DELAY_MS;
-
-      recognitionRestartRef.current = window.setTimeout(() => {
-        if (!active || !restartAllowed) return;
-
-        try {
-          recognition.start();
-        } catch (error) {
-          console.warn("Could not restart speech recognition:", error);
-        }
-      }, restartDelay);
+      if (restartAllowed && shouldListenRef.current && !speakingRef.current) scheduleRestart();
     };
 
-    try {
-      shouldListenRef.current = true;
-      recognition.start();
-    } catch (error) {
-      console.error("Could not start speech recognition:", error);
-      addActivity("Could not start speech recognition.");
-    }
+    if (SpeechRecognition && !shouldListenRef.current) setAssistantStatus("sleeping");
+    else scheduleRestart();
 
     return () => {
       active = false;
       restartAllowed = false;
-      shouldListenRef.current = false;
+      submitRef.current = null;
+      resumeAfterSpeechRef.current = null;
       clearCommandTimeout();
 
       if (recognitionRestartRef.current) {
@@ -706,7 +664,7 @@ const Home = () => {
       startListeningRef.current = null;
 
       try {
-        recognition.abort();
+        recognition.abort?.();
       } catch (error) {
         console.debug("Speech recognition was already stopped:", error);
       }
@@ -722,6 +680,7 @@ const Home = () => {
   }, [activeLanguage, addActivity, speak]);
 
   const statusText = {
+    speaking: "Speaking - microphone paused",
     sending: "Sending request...",
     hearing: "Hearing speech...",
     listening: "Listening...",
@@ -783,7 +742,7 @@ const Home = () => {
             <button
               type="button"
               onClick={resumeListening}
-              disabled={isListening}
+              disabled={["unsupported", "speaking", "sending"].includes(assistantStatus)}
               className="flex h-11 items-center gap-2 rounded-xl border border-emerald-300/30 bg-emerald-500/10 px-3 transition hover:border-emerald-300 hover:bg-emerald-500/20 disabled:cursor-default disabled:opacity-70"
               title={isListening ? "Microphone is listening" : "Resume listening"}
             >
@@ -793,7 +752,7 @@ const Home = () => {
                 <FaMicrophoneSlash className="text-red-300" />
               )}
               <span className="hidden font-semibold md:inline">
-                {isListening ? "Listening" : "Start"}
+                {isListening ? "Pause" : "Start"}
               </span>
             </button>
 
@@ -889,6 +848,24 @@ const Home = () => {
               </p>
             </div>
 
+            <form className="flex flex-wrap gap-2" onSubmit={(event) => {
+              event.preventDefault();
+              if (!draft.trim() || processingRef.current || speakingRef.current) return;
+              void submitRef.current?.(draft);
+              setDraft("");
+            }}>
+              <input className="min-w-40 flex-1 rounded-xl bg-gray-950/50 px-4 py-2"
+                aria-label="Type a command" placeholder="Ask a question or open youtube.com"
+                value={draft} onChange={(event) => setDraft(event.target.value)} />
+              <button className="rounded-xl bg-cyan-700 px-4 py-2 disabled:opacity-50"
+                disabled={!draft.trim() || ["sending", "speaking"].includes(assistantStatus)}>Send</button>
+              <button className="rounded-xl border border-white/20 px-4 py-2" type="button"
+                aria-pressed={muted} onClick={() => {
+                  mutedRef.current = !muted;
+                  setMuted(!muted);
+                }}>{muted ? "Voice off" : "Voice on"}</button>
+            </form>
+
             <div className="grid gap-4 xl:grid-cols-2">
               <div className="rounded-2xl border border-cyan-300/15 bg-cyan-500/10 p-5">
                 <p className="text-xs font-semibold uppercase tracking-[0.22em] text-cyan-300">
@@ -906,6 +883,8 @@ const Home = () => {
                 <p className="mt-3 min-h-14 break-words text-base leading-7 text-gray-100">
                   {aiText || "Response will appear here."}
                 </p>
+                {actionUrl && <a href={actionUrl} target="_blank" rel="noopener noreferrer"
+                  className="text-cyan-200 underline">Open in a new tab</a>}
               </div>
             </div>
 
@@ -1000,7 +979,7 @@ const Home = () => {
                   resumeListening();
                   setHistoryOpen(false);
                 }}
-                disabled={isListening}
+                disabled={["unsupported", "speaking", "sending"].includes(assistantStatus)}
                 className="flex w-full items-center gap-3 rounded-xl border border-emerald-300/20 bg-emerald-500/10 px-4 py-3 text-left transition hover:border-emerald-300 hover:bg-emerald-500/20 disabled:cursor-default disabled:opacity-70"
               >
                 {isListening ? (
@@ -1009,7 +988,7 @@ const Home = () => {
                   <FaMicrophoneSlash className="text-red-300" />
                 )}
                 <span className="font-semibold">
-                  {isListening ? "Listening" : "Start listening"}
+                  {isListening ? "Pause" : "Start listening"}
                 </span>
               </button>
             </div>
@@ -1069,3 +1048,6 @@ const Home = () => {
 };
 
 export default Home;
+
+
+ 

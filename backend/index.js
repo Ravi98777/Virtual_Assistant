@@ -5,7 +5,6 @@ import authRouter from "./routes/authRoutes.js";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import userRouter from "./routes/userRoutes.js";
-import geminiResponse from "./gemini.js";
 
 dotenv.config()
 
@@ -17,7 +16,7 @@ app.use(cookieParser());
 app.use(cors({
     origin: [
         "http://localhost:5173",
-       " https://gemini-virtual-assistant-frontend.onrender.com"
+       "https://gemini-virtual-assistant-frontend.onrender.com"
     ],
     credentials: true
 }));
