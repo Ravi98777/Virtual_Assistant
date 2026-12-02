@@ -1,4 +1,3 @@
- 
 # 🤖 Gemini Virtual Assistant
 
 > **A Modern Full Stack AI Voice Assistant built with the MERN Stack, Gemini API, Web Speech API, MongoDB, and Cloudinary**
@@ -356,7 +355,7 @@ MONGODB_URL=
 JWT_SECRET=
 NODE_ENV=development
 
-GEMINI_MODEL=gemini-3.5-flash-lite
+GEMINI_URL=
 GEMINI_API_KEY=
 
 CLOUDINARY_CLOUD_NAME=
@@ -431,6 +430,3 @@ ISC License
 - Full Stack MERN Developer
 - B.Tech CSE Student
 - NIT Sikkim
-=======
-# Virtual_Assistant
->>>>>>> origin/main
