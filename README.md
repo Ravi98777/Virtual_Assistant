@@ -367,7 +367,8 @@ CLOUDINARY_API_SECRET=
 
 # 🚀 Deployment
 
-- Frontend:  Render link : https://gemini-virtual-assistant.onrender.com
+- Frontend:  Render link : https://virtual-assistant-1-zw5i.onrender.com
+- Backend:  Render link : https://virtual-assistant-5kb4.onrender.com
 - Backend: Render  
 - Database: MongoDB Atlas
 - Image Storage: Cloudinary
