@@ -16,7 +16,7 @@ app.use(cookieParser());
 app.use(cors({
     origin: [
         "http://localhost:5173",
-       "https://gemini-virtual-assistant-frontend.onrender.com"
+       "https://virtual-assistant-1-zw5i.onrender.com"
     ],
     credentials: true
 }));
